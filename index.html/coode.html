@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Stockfish Move Classifier</title>
+
+<!-- Chessboard + Chess.js -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/chessboard.js/1.0.0/css/chessboard.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.13.4/chess.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard.js/1.0.0/js/chessboard.min.js"></script>
+
+<style>
+body { font-family: Arial; margin: 20px; }
+#board { width: 400px; margin-bottom: 20px; }
+#log { white-space: pre-wrap; background: #f0f0f0; padding: 10px; }
+</style>
+</head>
+<body>
+
+<h2>Stockfish Move Classifier</h2>
+
+<div id="board"></div>
+
+<button onclick="engineSuggest()">Suggest Best Move</button>
+
+<h3>Move Log</h3>
+<div id="log"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/stockfish@latest/stockfish.js"></script>
+
+<script>
+const game = new Chess();
+const board = Chessboard('board', {
+    draggable: true,
+    position: 'start',
+    onDrop: onDrop
+});
+
+const sf = Stockfish();
+sf.onmessage = (msg) => console.log("SF:", msg);
+
+function getEval(fen) {
+    return new Promise(resolve => {
+        sf.postMessage("position fen " + fen);
+        sf.postMessage("go depth 15");
+
+        sf.onmessage = (msg) => {
+            if (typeof msg === "string" && msg.includes("score cp")) {
+                const match = msg.match(/score cp (-?\d+)/);
+                if (match) resolve(parseInt(match[1]));
+            }
+        };
+    });
+}
+
+function getBestMove(fen) {
+    return new Promise(resolve => {
+        sf.postMessage("position fen " + fen);
+        sf.postMessage("go depth 15");
+
+        sf.onmessage = (msg) => {
+            if (typeof msg === "string" && msg.includes("bestmove")) {
+                const move = msg.split("bestmove ")[1].split(" ")[0];
+                resolve(move);
+            }
+        };
+    });
+}
+
+function classify(loss) {
+    if (loss < 20) return "Best";
+    if (loss < 50) return "Great";
+    if (loss < 150) return "Inaccuracy";
+    if (loss < 300) return "Mistake";
+    return "Blunder";
+}
+
+let prevEval = 0;
+
+async function onDrop(source, target) {
+    const move = game.move({ from: source, to: target, promotion: "q" });
+
+    if (!move) return "snapback";
+
+    board.position(game.fen());
+
+    const fen = game.fen();
+    const evalNow = await getEval(fen);
+    const best = await getBestMove(fen);
+
+    const loss = prevEval - evalNow;
+    const label = classify(Math.abs(loss));
+
+    document.getElementById("log").textContent +=
+        `${move.san}\nEval: ${evalNow} cp\nLoss: ${loss} cp → ${label}\nBest move: ${best}\n\n`;
+
+    prevEval = evalNow;
+}
+
+async function engineSuggest() {
+    const best = await getBestMove(game.fen());
+    game.move(best);
+    board.position(game.fen());
+
+    document.getElementById("log").textContent +=
+        `Engine plays: ${best}\n\n`;
+}
+</script>
+
+</body>
+</html>
